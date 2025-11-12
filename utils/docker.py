@@ -1,6 +1,7 @@
 import atexit
 import os
 import subprocess
+import time
 
 
 class DockerError(RuntimeError):
@@ -10,27 +11,50 @@ class DockerError(RuntimeError):
 CONTAINER_NAME = "mohex2"
 IMAGE_TAG = "mohex2:latest"
 MOHEX_BIN = "/usr/local/bin/MoHex2"
+CONTAINER_PORT = 8080
 BUILD_CONTEXT = os.path.join(os.path.dirname(__file__), "..", "mohex-docker")
 
 
-def _boot_mohex_container() -> None:
-    # 1. Проверяем наличие образа
-    images = _run_sh_command("docker images --format '{{.Repository}}:{{.Tag}}'", check=False)
-    if IMAGE_TAG not in images.splitlines():
+def boot_mohex_container() -> None:
+    # 1) Проверяем образ (через inspect надёжнее, чем парсить список)
+    img_check = subprocess.run(
+        f"docker image inspect {IMAGE_TAG} >NUL 2>&1" if os.name == "nt" else f"docker image inspect {IMAGE_TAG} >/dev/null 2>&1",
+        shell=True
+    )
+    if img_check.returncode != 0:
         print(f"[Docker] Image {IMAGE_TAG} not found. Building...")
         _run_sh_command(f"docker build -t {IMAGE_TAG} {BUILD_CONTEXT}")
     else:
         print(f"[Docker] Image {IMAGE_TAG} already exists.")
 
-    # 2. Проверяем наличие контейнера (в любом состоянии)
-    containers = _run_sh_command("docker ps -a --format '{{.Names}}'", check=False)
-    if CONTAINER_NAME in containers.splitlines():
-        print(f"[Docker] Removing old container {CONTAINER_NAME}...")
-        _run_sh_command(f"docker rm -f {CONTAINER_NAME}", check=False)
-
-    # 3. Запускаем контейнер
-    print(f"[Docker] Starting container {CONTAINER_NAME}...")
-    _run_sh_command(f"docker run -d --name {CONTAINER_NAME} {IMAGE_TAG} --quiet")
+    # 2) Ищем контейнер по точному имени и читаем статус
+    out = _run_sh_command("docker ps -a --filter \"name=^/mohex2$\" --format \"{{.ID}} {{.Status}}\"",
+                          check=False).strip()
+    if out:
+        cid, *status_parts = out.split()
+        status = " ".join(status_parts)  # e.g. "Up 2 hours" или "Exited (0) ..."
+        if status.lower().startswith("up"):
+            print(f"[Docker] Container {CONTAINER_NAME} already running.")
+            return
+        # контейнер существует, но не запущен — пробуем стартовать
+        print(f"[Docker] Starting existing container {CONTAINER_NAME}...")
+        start_res = subprocess.run(f"docker start {CONTAINER_NAME}", shell=True)
+        if start_res.returncode == 0:
+            print(f"[Docker] Container {CONTAINER_NAME} started.")
+            return
+        # старт не удался — удаляем по ID и ждём освобождения имени
+        print(f"[Docker] Removing broken container {CONTAINER_NAME} (id={cid})...")
+        _run_sh_command(f"docker rm -f {cid}", check=False)
+        for _ in range(20):
+            chk = _run_sh_command("docker ps -a --filter \"name=^/mohex2$\" --format \"{{.ID}}\"", check=False).strip()
+            if not chk:
+                break
+            time.sleep(0.25)
+        else:
+            raise DockerError(f"Container name '{CONTAINER_NAME}' is still reserved after removal.")
+    # 3) Контейнера нет — создаём новый и запускаем в фоне
+    print(f"[Docker] Creating container {CONTAINER_NAME}...")
+    _run_sh_command(f"docker run -d --name {CONTAINER_NAME} {IMAGE_TAG}")
     print(f"[Docker] Container {CONTAINER_NAME} is ready.")
 
 
@@ -56,4 +80,3 @@ def _cleanup_container():
 
 
 atexit.register(_cleanup_container)
-_boot_mohex_container()

@@ -11,6 +11,7 @@ RUN apt-get update && apt-get install -y \
     python3 \
     python3-pip \
     ninja-build \
+    socat \
     && rm -rf /var/lib/apt/lists/*
 
 # Клонируем репозиторий benzene‑vanilla‑cmake
@@ -19,7 +20,7 @@ RUN git clone https://github.com/cgao3/benzene-vanilla-cmake.git MoHex2.0
 
 # Переходим в директорию сборки
 WORKDIR /opt/MoHex2.0
-RUN mkdir build
+RUN mkdir build9
 WORKDIR /opt/MoHex2.0/build
 
 # Собираем MoHex2.0
@@ -28,5 +29,4 @@ RUN cmake .. -DCMAKE_BUILD_TYPE=Release && make -j$(nproc)
 # Добавляем бинарник в PATH (имя бинаря: mohex)
 RUN ln -s /opt/MoHex2.0/build/src/mohex/mohex /usr/local/bin/MoHex2
 
-# Точка входа: запускаем движок
-ENTRYPOINT ["MoHex2"]
+CMD ["tail", "-f", "/dev/null"]

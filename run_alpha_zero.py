@@ -2,40 +2,66 @@ import os
 import time
 
 from ai.alphazero.agent import AlphaZeroAgent
+from ai.alphazero.mcts import MCTS, MCTSConfig
+from ai.alphazero.network import PolicyValueNet
 from ai.alphazero.train import AlphaZeroTrainer
 from config import Config
-from gtp.mohex import MoHexEngine
-from hex_game import HexEnv
+from gtp.mohex import MoHexEngine, gtp_to_rc, rc_to_gtp
+from hex.hex_board import HexBoard
+from utils import docker
 from utils.logging import get_logger
 from utils.metrics import MetricsLogger
 from utils.seed import set_seed
 
 
-def evaluate(agent, size: int, games: int, time_per_move: float):
-    wins = 0;
+def evaluate(agent, size: int, games: int):
+    wins = 0
     losses = 0
-    me = MoHexEngine(boardsize=size, time_per_move=time_per_move)
+    me = MoHexEngine()
+    for cmd in [
+        "param_mohex num_threads 1",
+        "param_mohex use_time_management 0",
+        "param_mohex max_time 1",
+        "param_mohex max_games 3000",
+        "param_mohex max_memory 268435456",
+        "param_mohex max_nodes 2000000",
+        "param_mohex ponder 0",
+    ]:
+        me.execute_command(cmd)
     try:
         for g in range(games):
-            env = HexEnv(size)
-            me.reset()
+            env = HexBoard(size)
+            me.set_board_size(size)
             agent_black = (g % 2 == 0)
             while not env.is_terminal():
+                me.showboard()
                 if env.current_player() == (0 if agent_black else 1):
-                    a = agent.select_action(env, env.legal_actions())
+                    legal = env.legal_actions()
+                    a = agent.select_action(env, legal)
                     r, c = env.action_to_rc(a)
                     env.apply_action(a)
-                    me.play('b' if agent_black else 'w', me.rc_to_gtp(r, c))
+                    me.play('b' if agent_black else 'w', rc_to_gtp(r, c))
                 else:
                     color = 'w' if agent_black else 'b'
-                    resp = me.genmove(color)
-                    mv = resp.strip().split()[-1]
-                    r, c = me.gtp_to_rc(mv)
+                    mv = me.genmove(color)
+                    if mv.lower() in ("resign", "pass"):
+                        wins += 1  # MoHex сдался → победа агента
+                        break
+                    r, c = gtp_to_rc(mv)
                     env.apply_action(env.rc_to_action(r, c))
-            w = env.winner()
-            agent_won = (w == 0 and agent_black) or (w == 1 and not agent_black)
-            wins += 1 if agent_won else 0
-            losses += 0 if agent_won else 1
+            else:
+                # партия закончилась по состоянию env
+                w = env.winner()
+                agent_won = (w == 0 and agent_black) or (w == 1 and not agent_black)
+                if agent_won:
+                    wins += 1
+                else:
+                    losses += 1
+                continue  # к следующей игре
+
+            # сюда попадём, если был break из-за resign
+            # победа уже учтена, просто продолжаем цикл игр
+            continue
     finally:
         me.quit()
     winrate = wins / max(1, (wins + losses))
@@ -43,22 +69,22 @@ def evaluate(agent, size: int, games: int, time_per_move: float):
 
 
 def main():
+    docker.boot_mohex_container()
     log = get_logger("runner")
     set_seed(Config.SEED)
     os.makedirs(Config.MODELS_DIR, exist_ok=True)
     os.makedirs(Config.LOGS_DIR, exist_ok=True)
 
+    model = PolicyValueNet(board_size=Config.BOARD_SIZE)
+    mcts = MCTS(model, MCTSConfig())
+    agent = AlphaZeroAgent(
+        model,
+        mcts
+    )
     trainer = AlphaZeroTrainer(
         size=Config.BOARD_SIZE,
         lr=Config.LEARNING_RATE,
         wd=Config.WEIGHT_DECAY
-    )
-
-    agent = AlphaZeroAgent(
-        trainer.model,
-        size=Config.BOARD_SIZE,
-        sims=Config.SIMULATIONS,
-        cpuct=Config.CPUCT
     )
     ml = MetricsLogger(Config.METRICS_CSV)
     t_start = time.time()
@@ -74,15 +100,14 @@ def main():
         loss = trainer.step(s, pi, v)
         log.info(f"Epoch {epoch}/{Config.TOTAL_EPOCHS} loss={loss:.4f}")
 
-    if epoch % Config.EVAL_EVERY_EPOCHS == 0:
-        wr = evaluate(agent, Config.BOARD_SIZE, Config.GAMES_PER_EVAL, Config.TIME_PER_MOVE)
-        best_winrate = max(best_winrate, wr)
-        elapsed_h = (time.time() - t_start) / 3600.0
-        # минимальный набор метрик на данном этапе
-        ml.log(epoch=epoch, winrate=wr, time_to_best=elapsed_h)
-        log.info(f"Eval@epoch {epoch}: winrate={wr:.3f} best={best_winrate:.3f}")
+        if epoch % Config.EVAL_EVERY_EPOCHS == 0:
+            wr = evaluate(agent, Config.BOARD_SIZE, Config.GAMES_PER_EVAL)
+            best_winrate = max(best_winrate, wr)
+            elapsed_h = (time.time() - t_start) / 3600.0
+            # минимальный набор метрик на данном этапе
+            ml.log(epoch=epoch, winrate=wr, time_to_best=elapsed_h)
+            log.info(f"Eval@epoch {epoch}: winrate={wr:.3f} best={best_winrate:.3f}")
 
-    # Завершение: контейнер можно оставить запущенным для последующих прогонов
     log.info("Done.")
 
 

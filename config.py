@@ -7,10 +7,10 @@ class Config:
     BOARD_SIZE = 13
 
     # --- Настройки времени ---
-    TIME_PER_MOVE = 1.0  # секунды на ход
+    TIME_PER_MOVE = 15.0  # секунды на ход
 
     # --- Настройки обучения ---
-    TOTAL_EPOCHS = 20
+    TOTAL_EPOCHS = 5
     BATCH_SIZE = 256
     LEARNING_RATE = 1e-3
     WEIGHT_DECAY = 1e-4
