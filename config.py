@@ -4,7 +4,8 @@ class Config:
     SEED = 42
 
     # --- Параметры доски ---
-    BOARD_SIZE = 13
+    BOARD_WIDTH = 13
+    BOARD_HEIGHT = 13
 
     # --- Настройки времени ---
     TIME_PER_MOVE = 15.0  # секунды на ход

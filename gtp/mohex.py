@@ -185,7 +185,7 @@ class MoHexEngine:
     def showboard(self) -> str:
         self._log.info(f"Requesting board from mohex")
         self._cli.send("showboard")
-        result = self._cli.read_lines_after_anchor(start_index=5, count=Config.BOARD_SIZE)
+        result = self._cli.read_lines_after_anchor(start_index=5, count=Config.BOARD_WIDTH)
         return result
 
     def play(self, color: str, move: str) -> None:

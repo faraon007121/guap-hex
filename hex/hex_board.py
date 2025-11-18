@@ -1,299 +1,425 @@
 from __future__ import annotations
 
-from typing import List, Optional, Tuple, Iterable
+from enum import Enum
+from typing import List, Tuple, Optional, Callable, Iterable
 
-import numpy as np
-
-Color = int  # 0 = Black (соединяет left↔right), 1 = White (top↔bottom)
+Coordinate = Tuple[int, int]  # (row, col)
 
 
-class HexBoard:
+class Player(Enum):
     """
-    Минимальный, но практичный класс состояния игры Hex.
+    Игроки в Hex.
 
-    Представление действий:
-      - action: int в диапазоне [0, size*size)
-      - rc:     (row, col), 0-индексация
-      - gtp:    'A1', 'B3', ... (буквы без пропуска 'I', как в MoHex)
+    WHITE  — соединяет ЛЕВУЮ и ПРАВУЮ стороны (West–East).
+    BLACK   — соединяет ВЕРХНЮЮ и НИЖНЮЮ стороны (North–South).
+    """
+    WHITE = 1
+    BLACK = 2
 
-    Основные возможности:
-      - reset(), copy(), clone()
-      - current_player(), legal_actions(), is_legal(a)
-      - apply_action(a), undo()
-      - is_terminal(), winner()
-      - neighbors(r, c)
-      - action_to_rc(a), rc_to_action(r, c)
-      - to_gtp(r, c), from_gtp(s)
-      - to_tensor() → np.ndarray[3, size, size] (B, W, player-to-move)
+    def other(self) -> "Player":
+        return Player.BLACK if self is Player.WHITE else Player.WHITE
 
-    Замечания по производительности:
-      - Проверка победы реализована через BFS/DFS; для 11×11/13×13 достаточно быстра.
-      - Если понадобится ускорение под массовый self-play, можно заменить на incremental DSU.
+
+class CellState(Enum):
+    EMPTY = 0
+    WHITE = 1
+    BLACK = 2
+
+    @staticmethod
+    def from_player(player: Player) -> "CellState":
+        return CellState.WHITE if player is Player.WHITE else CellState.BLACK
+
+
+# ============================================================
+# ВНУТРЕННЕЕ "ЯДРО" С ОБЩЕЙ ЛОГИКОЙ ИГРЫ (БЕЗ ЗНАНИЙ О КООРДИНАТАХ)
+# ============================================================
+
+class _HexBoardCore:
+    """
+    Общее ядро для реализации Hex.
+
+    Здесь:
+      - хранится доска;
+      - реализованы play(), legal_moves(), проверка победы;
+      - отслеживаются текущий игрок, конец игры и победитель.
+
+    Отличия координатных систем передаются через функцию neighbors_fn.
     """
 
-    __slots__ = (
-        "size", "board", "to_play", "_winner", "_history", "_gtp_cols"
-    )
+    def __init__(self, height: int, width: int, first_player: Player = Player.WHITE) -> None:
+        if height <= 0 or width <= 0:
+            raise ValueError("Board dimensions must be positive integers.")
 
-    def __init__(self, size: int = 13):
-        if size < 1 or size > 26:
-            raise ValueError("size must be in [1, 26]")
-        self.size: int = size
-        self._gtp_cols: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[:size]
-        self.reset()
+        self._height: int = height
+        self._width: int = width
 
-    # ---------- базовые операции ----------
-    def reset(self) -> None:
-        self.board: List[int] = [-1] * (self.size * self.size)  # -1=empty, 0=Black, 1=White
-        self.to_play: Color = 0
-        self._winner: Optional[Color] = None
-        self._history: List[int] = []  # стек действий (для undo)
+        self._board: List[List[CellState]] = [
+            [CellState.EMPTY for _ in range(width)] for _ in range(height)
+        ]
 
-    def copy(self) -> "HexBoard":
-        return self.clone()
+        self._current_player: Player = first_player
+        self._is_game_over: bool = False
+        self._winner: Optional[Player] = None
+        self._move_count: int = 0
 
-    def clone(self) -> "HexBoard":
-        nb = HexBoard(self.size)
-        nb.board = self.board.copy()
-        nb.to_play = self.to_play
-        nb._winner = self._winner
-        nb._history = self._history.copy()
-        return nb
+    # ---- публичные геттеры для обёрток ----
 
-    # ---------- утилиты координат ----------
-    def action_to_rc(self, a: int) -> Tuple[int, int]:
-        if not (0 <= a < self.size * self.size):
-            raise ValueError("action out of range")
-        return divmod(a, self.size)
+    @property
+    def height(self) -> int:
+        return self._height
 
-    def rc_to_action(self, r: int, c: int) -> int:
-        if not (0 <= r < self.size and 0 <= c < self.size):
-            raise ValueError("rc out of range")
-        return r * self.size + c
+    @property
+    def width(self) -> int:
+        return self._width
 
-    def to_gtp(self, r: int, c: int) -> str:
-        return f"{self._gtp_cols[c]}{r + 1}"
+    @property
+    def current_player(self) -> Player:
+        return self._current_player
 
-    def from_gtp(self, s: str) -> Tuple[int, int]:
-        if not s:
-            raise ValueError("empty GTP coord")
-        col_char = s[0].upper()
-        if col_char not in self._gtp_cols:
-            raise ValueError(f"invalid GTP col: {col_char}")
-        c = self._gtp_cols.index(col_char)
-        try:
-            r = int(s[1:]) - 1
-        except Exception as e:
-            raise ValueError(f"invalid GTP row in {s}") from e
-        if not (0 <= r < self.size):
-            raise ValueError(f"GTP row out of range in {s}")
-        return r, c
+    @property
+    def is_game_over(self) -> bool:
+        return self._is_game_over
 
-    # ---------- статус хода/партии ----------
-    def current_player(self) -> Color:
-        return self.to_play
-
-    def is_terminal(self) -> bool:
-        if self._winner is not None:
-            return True
-        # быстрая проверка: если нет пустых — партия точно завершена (в Hex ничьих нет)
-        if all(v != -1 for v in self.board):
-            # на всякий случай вычислим победителя
-            self._winner = self._detect_winner()
-            return True
-        return False
-
-    def winner(self) -> Optional[Color]:
-        if self._winner is None:
-            self._winner = self._detect_winner()
+    @property
+    def winner(self) -> Optional[Player]:
         return self._winner
 
-    # ---------- ходы ----------
-    def legal_actions(self) -> List[int]:
-        if self._winner is not None:
-            return []
-        return [i for i, v in enumerate(self.board) if v == -1]
+    # ---- основной API ядра ----
 
-    def is_legal(self, a: int) -> bool:
-        return 0 <= a < self.size * self.size and self.board[a] == -1 and self._winner is None
+    def play(
+        self,
+        row: int,
+        col: int,
+        neighbors_fn: Callable[[int, int], Iterable[Coordinate]],
+    ) -> None:
+        """
+        Выполнить ход текущего игрока в клетку (row, col).
 
-    def apply_action(self, a: int) -> None:
-        if not self.is_legal(a):
-            raise ValueError("illegal move")
-        self.board[a] = self.to_play
-        self._history.append(a)
-        # смена игрока
-        self.to_play ^= 1
-        # проверка победы
-        w = self._detect_winner_fast_lastmove(a)
-        if w is not None:
-            self._winner = w
+        neighbors_fn — функция, которая возвращает соседей для данной клетки
+        в конкретной координатной системе (axial / offset и т.п.).
+        """
+        if self._is_game_over:
+            raise RuntimeError("Game is already over. No further moves are allowed.")
 
-    def undo(self) -> None:
-        if not self._history:
+        if not self._is_on_board(row, col):
+            raise ValueError(f"Cell ({row}, {col}) is out of board bounds.")
+
+        if self._board[row][col] is not CellState.EMPTY:
+            raise ValueError(f"Cell ({row}, {col}) is already occupied.")
+
+        # Ставим камень
+        self._board[row][col] = CellState.from_player(self._current_player)
+        self._move_count += 1
+
+        # Проверяем победу
+        if self._check_winner(self._current_player, neighbors_fn):
+            self._is_game_over = True
+            self._winner = self._current_player
             return
-        # отменяем последний ход
-        last = self._history.pop()
-        self.to_play ^= 1
-        self.board[last] = -1
-        # сбрасываем победителя; пересчёт по требованию (лениво)
-        self._winner = None
 
-    # ---------- соседство ----------
-    def neighbors(self, r: int, c: int) -> Iterable[Tuple[int, int]]:
-        # шестигранные соседи на квадратной сетке:
-        # (-1, 0), (-1, +1), (0, -1), (0, +1), (+1, -1), (+1, 0)
-        if r > 0:
-            yield r - 1, c
-            if c + 1 < self.size:
-                yield r - 1, c + 1
-        if c > 0:
-            yield r, c - 1
-        if c + 1 < self.size:
-            yield r, c + 1
-        if r + 1 < self.size:
-            if c > 0:
-                yield r + 1, c - 1
-            yield r + 1, c
+        # Теоретически ничья невозможна, но ставим защиту
+        if self._move_count == self._height * self._width:
+            self._is_game_over = True
+            self._winner = None
+            return
 
-    # ---------- представления ----------
-    def to_tensor(self) -> np.ndarray:
+        # Переход хода
+        self._current_player = self._current_player.other()
+
+    def legal_moves(self) -> List[Coordinate]:
         """
-        Возвращает (3, size, size):
-          ch0: камни Black (0/1)
-          ch1: камни White (0/1)
-          ch2: плоскость текущего игрока (вся заполнена 1.0, если ходит Black; иначе 0.0)
+        Все доступные ходы (пустые клетки).
+        Если игра завершена — пустой список.
         """
-        s = self.size
-        out = np.zeros((3, s, s), dtype=np.float32)
-        # заполняем камни
-        for idx, v in enumerate(self.board):
-            if v == -1:
-                continue
-            r, c = divmod(idx, s)
-            out[v, r, c] = 1.0
-        # плоскость текущего игрока
-        out[2, :, :] = 1.0 if self.to_play == 0 else 0.0
-        return out
+        if self._is_game_over:
+            return []
 
-    def move_history(self) -> List[int]:
-        return self._history.copy()
+        moves: List[Coordinate] = []
+        for r in range(self._height):
+            for c in range(self._width):
+                if self._board[r][c] is CellState.EMPTY:
+                    moves.append((r, c))
+        return moves
 
-    # ---------- приватные помощники ----------
-    def _detect_winner_fast_lastmove(self, last_action: int) -> Optional[Color]:
+    def cell_state(self, row: int, col: int) -> CellState:
+        if not self._is_on_board(row, col):
+            raise ValueError(f"Cell ({row}, {col}) is out of board bounds.")
+        return self._board[row][col]
+
+    # ---- логика победы, завязанная на neighbors_fn ----
+
+    def _check_winner(
+        self,
+        player: Player,
+        neighbors_fn: Callable[[int, int], Iterable[Coordinate]],
+    ) -> bool:
         """
-        Быстрый путь: после хода цвета c достаточно проверить соединение для c.
-        Это всё равно BFS/DFS, но только для одного цвета.
+        Проверка, связал ли игрок свои стороны.
+        Использует BFS, полагаясь на neighbors_fn для топологии.
         """
-        r, c = self.action_to_rc(last_action)
-        color = self.board[last_action]
-        if color not in (0, 1):
-            return None
-        if color == 0:
-            # Black: left -> right
-            if self._has_connection_black():
-                return 0
-        else:
-            # White: top -> bottom
-            if self._has_connection_white():
-                return 1
-        return None
+        target_state = CellState.from_player(player)
 
-    def _detect_winner(self) -> Optional[Color]:
-        if self._has_connection_black():
-            return 0
-        if self._has_connection_white():
-            return 1
-        return None
+        if player is Player.WHITE:
+            # Стартовые клетки — левая колонка (col == 0)
+            start_cells = [
+                (r, 0)
+                for r in range(self._height)
+                if self._board[r][0] is target_state
+            ]
+            if not start_cells:
+                return False
 
-    def _has_connection_black(self) -> bool:
-        # цель: есть ли путь из любого (r,0) с камнем Black до любой клетки колонки (r, size-1)
+            return self._bfs_reaches_opposite_side(
+                start_cells=start_cells,
+                target_state=target_state,
+                neighbors_fn=neighbors_fn,
+                is_target=lambda rr, cc: cc == self._width - 1,
+            )
+
+        else:  # Player.BLACK
+            # Стартовые клетки — верхняя строка (row == 0)
+            start_cells = [
+                (0, c)
+                for c in range(self._width)
+                if self._board[0][c] is target_state
+            ]
+            if not start_cells:
+                return False
+
+            return self._bfs_reaches_opposite_side(
+                start_cells=start_cells,
+                target_state=target_state,
+                neighbors_fn=neighbors_fn,
+                is_target=lambda rr, cc: rr == self._height - 1,
+            )
+
+    def _bfs_reaches_opposite_side(
+        self,
+        start_cells: Iterable[Coordinate],
+        target_state: CellState,
+        neighbors_fn: Callable[[int, int], Iterable[Coordinate]],
+        is_target,
+    ) -> bool:
         from collections import deque
-        s = self.size
-        seen = [[False] * s for _ in range(s)]
-        q = deque()
-        # стартовые клетки — левая граница
-        for r in range(s):
-            a = self.rc_to_action(r, 0)
-            if self.board[a] == 0:
-                q.append((r, 0))
-                seen[r][0] = True
-        target_col = s - 1
-        while q:
-            r, c = q.popleft()
-            if c == target_col:
+
+        visited = [
+            [False for _ in range(self._width)]
+            for _ in range(self._height)
+        ]
+
+        queue = deque()
+        for r, c in start_cells:
+            queue.append((r, c))
+            visited[r][c] = True
+
+        while queue:
+            r, c = queue.popleft()
+
+            if is_target(r, c):
                 return True
-            for rr, cc in self.neighbors(r, c):
-                if not seen[rr][cc] and self.board[self.rc_to_action(rr, cc)] == 0:
-                    seen[rr][cc] = True
-                    q.append((rr, cc))
+
+            for nr, nc in neighbors_fn(r, c):
+                if not self._is_on_board(nr, nc):
+                    continue
+                if visited[nr][nc]:
+                    continue
+                if self._board[nr][nc] is not target_state:
+                    continue
+                visited[nr][nc] = True
+                queue.append((nr, nc))
+
         return False
 
-    def _has_connection_white(self) -> bool:
-        # цель: есть ли путь из любой (0,c) с камнем White до любой клетки строки (size-1, c)
-        from collections import deque
-        s = self.size
-        seen = [[False] * s for _ in range(s)]
-        q = deque()
-        # стартовые клетки — верхняя граница
-        for c in range(s):
-            a = self.rc_to_action(0, c)
-            if self.board[a] == 1:
-                q.append((0, c))
-                seen[0][c] = True
-        target_row = s - 1
-        while q:
-            r, c = q.popleft()
-            if r == target_row:
-                return True
-            for rr, cc in self.neighbors(r, c):
-                if not seen[rr][cc] and self.board[self.rc_to_action(rr, cc)] == 1:
-                    seen[rr][cc] = True
-                    q.append((rr, cc))
-        return False
+    # ---- вспомогательные методы ----
 
-    # ---------- удобства для интеграции ----------
-    def apply_gtp_move(self, color_char: str, gtp_move: str) -> None:
-        """
-        Применить ход, переданный в GTP-формате, принудительно задав цвет (для синхронизации с внешним движком).
-        color_char: 'b'/'B' или 'w'/'W'
-        """
-        color = 0 if color_char.lower() == "b" else 1
-        r, c = self.from_gtp(gtp_move)
-        a = self.rc_to_action(r, c)
-        if self._winner is not None:
-            raise ValueError("game already ended")
-        if self.board[a] != -1:
-            raise ValueError("cell not empty")
-        # выставляем камень указанного цвета и корректируем очередь хода
-        self.board[a] = color
-        self._history.append(a)
-        # очередь хода двигаем к противоположному цвету от фактически сыгравшего
-        self.to_play = color ^ 1
-        # проверка победы
-        w = self._detect_winner_fast_lastmove(a)
-        if w is not None:
-            self._winner = w
+    def _is_on_board(self, row: int, col: int) -> bool:
+        return 0 <= row < self._height and 0 <= col < self._width
 
-    def set_position_from_moves(self, size: int, moves: Iterable[Tuple[int, int, Color]]) -> None:
+    def to_pretty_string(self) -> str:
         """
-        Инициализировать позицию списком кортежей (r, c, color).
-        Полезно для тестов и воспроизведения позиций.
+        Простое текстовое представление доски:
+          . — пусто
+          W — WHITE
+          B — BLACK
+        С небольшим смещением для визуализации гекса.
         """
-        self.size = size
-        self._gtp_cols = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[:size]
-        self.reset()
-        last_color = None
-        for r, c, col in moves:
-            a = self.rc_to_action(r, c)
-            if self.board[a] != -1:
-                raise ValueError("duplicate move")
-            self.board[a] = col
-            self._history.append(a)
-            last_color = col
-        # кто ходит следующий
-        if last_color is None:
-            self.to_play = 0
-        else:
-            self.to_play = last_color ^ 1
-        self._winner = self._detect_winner()
+        symbols = {
+            CellState.EMPTY: ".",
+            CellState.WHITE: "W",
+            CellState.BLACK: "B",
+        }
+        lines = []
+        for r in range(self._height):
+            indent = " " * r
+            row_str = " ".join(symbols[self._board[r][c]] for c in range(self._width))
+            lines.append(indent + row_str)
+        return "\n".join(lines)
+
+
+# ============================================================
+# OFFSET-РЕАЛИЗАЦИЯ (КЛАССИЧЕСКАЯ МАТРИЦА row/col)
+# ============================================================
+
+class OffsetHexBoard:
+    """
+    Реализация доски Hex, где мы трактуем (row, col) как "offset"-координаты.
+    Соседние клетки задаются шаблоном:
+
+        (r-1, c)     # север
+        (r+1, c)     # юг
+        (r,   c-1)   # запад
+        (r,   c+1)   # восток
+        (r-1, c+1)   # северо-восток
+        (r+1, c-1)   # юго-запад
+
+    Это ровно то, что обычно используют для Hex на прямоугольной матрице.
+    """
+
+    def __init__(self, height: int, width: int, first_player: Player = Player.WHITE) -> None:
+        self._core = _HexBoardCore(height=height, width=width, first_player=first_player)
+
+    # --- публичное API ---
+
+    @property
+    def height(self) -> int:
+        return self._core.height
+
+    @property
+    def width(self) -> int:
+        return self._core.width
+
+    @property
+    def current_player(self) -> Player:
+        return self._core.current_player
+
+    @property
+    def is_game_over(self) -> bool:
+        return self._core.is_game_over
+
+    @property
+    def winner(self) -> Optional[Player]:
+        return self._core.winner
+
+    def play(self, row: int, col: int) -> None:
+        self._core.play(row=row, col=col, neighbors_fn=self.neighbors)
+
+    def legal_moves(self) -> List[Coordinate]:
+        return self._core.legal_moves()
+
+    def cell_state(self, row: int, col: int) -> CellState:
+        return self._core.cell_state(row, col)
+
+    def neighbors(self, row: int, col: int) -> List[Coordinate]:
+        """
+        Соседи в offset-топологии.
+        """
+        candidates = [
+            (row - 1, col),     # N
+            (row + 1, col),     # S
+            (row, col - 1),     # W
+            (row, col + 1),     # E
+            (row - 1, col + 1), # NE
+            (row + 1, col - 1), # SW
+        ]
+
+        return [
+            (r, c)
+            for (r, c) in candidates
+            if 0 <= r < self.height and 0 <= c < self.width
+        ]
+
+    def __str__(self) -> str:
+        return self._core.to_pretty_string()
+
+
+# ============================================================
+# AXIAL-РЕАЛИЗАЦИЯ (КОГДА ИНТЕРПРЕТИРУЕМ row/col КАК q/r)
+# ============================================================
+
+class AxialHexBoard:
+    """
+    Реализация доски Hex, где (row, col) интерпретируются как axial-координаты (q, r),
+    но внешнее API полностью совпадает: мы по-прежнему работаем с (row, col).
+
+    Отличие — в способе вычисления соседей: мы используем axial-смещения.
+    Это позволит позже сравнивать:
+      - offset-реализацию,
+      - axial-реализацию,
+      - и их влияние на алгоритмы ИИ (MCTS, NN и т.д.).
+    """
+
+    def __init__(self, height: int, width: int, first_player: Player = Player.WHITE) -> None:
+        self._core = _HexBoardCore(height=height, width=width, first_player=first_player)
+
+    # --- публичное API ---
+
+    @property
+    def height(self) -> int:
+        return self._core.height
+
+    @property
+    def width(self) -> int:
+        return self._core.width
+
+    @property
+    def current_player(self) -> Player:
+        return self._core.current_player
+
+    @property
+    def is_game_over(self) -> bool:
+        return self._core.is_game_over
+
+    @property
+    def winner(self) -> Optional[Player]:
+        return self._core.winner
+
+    def play(self, row: int, col: int) -> None:
+        self._core.play(row=row, col=col, neighbors_fn=self.neighbors)
+
+    def legal_moves(self) -> List[Coordinate]:
+        return self._core.legal_moves()
+
+    def cell_state(self, row: int, col: int) -> CellState:
+        return self._core.cell_state(row, col)
+
+    def neighbors(self, row: int, col: int) -> List[Coordinate]:
+        """
+        Соседи, вычисленные как axial-координаты.
+
+        Интерпретируем:
+          q = col
+          r = row
+
+        Стандартные axial-смещения (q, r):
+          (+1,  0)
+          (-1,  0)
+          ( 0, +1)
+          ( 0, -1)
+          (+1, -1)
+          (-1, +1)
+
+        Затем обратно маппим (q, r) -> (row, col) как:
+          row = r
+          col = q
+        """
+        q, r = col, row
+
+        axial_neighbors = [
+            (q + 1, r),     # E
+            (q - 1, r),     # W
+            (q, r + 1),     # SE
+            (q, r - 1),     # NW
+            (q + 1, r - 1), # NE
+            (q - 1, r + 1), # SW
+        ]
+
+        result: List[Coordinate] = []
+        for nq, nr in axial_neighbors:
+            rr = nr
+            cc = nq
+            if 0 <= rr < self.height and 0 <= cc < self.width:
+                result.append((rr, cc))
+        return result
+
+    def __str__(self) -> str:
+        return self._core.to_pretty_string()

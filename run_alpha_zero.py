@@ -75,14 +75,14 @@ def main():
     os.makedirs(Config.MODELS_DIR, exist_ok=True)
     os.makedirs(Config.LOGS_DIR, exist_ok=True)
 
-    model = PolicyValueNet(board_size=Config.BOARD_SIZE)
+    model = PolicyValueNet(board_size=Config.BOARD_WIDTH)
     mcts = MCTS(model, MCTSConfig())
     agent = AlphaZeroAgent(
         model,
         mcts
     )
     trainer = AlphaZeroTrainer(
-        size=Config.BOARD_SIZE,
+        size=Config.BOARD_WIDTH,
         lr=Config.LEARNING_RATE,
         wd=Config.WEIGHT_DECAY
     )
@@ -94,14 +94,14 @@ def main():
         # TODO: self-play → буфер → step(). Сейчас — заглушка: случайные данные
         import numpy as np
 
-        s = np.zeros((Config.BATCH_SIZE, 3, Config.BOARD_SIZE, Config.BOARD_SIZE), dtype=np.float32)
-        pi = np.zeros((Config.BATCH_SIZE, Config.BOARD_SIZE * Config.BOARD_SIZE), dtype=np.float32)
+        s = np.zeros((Config.BATCH_SIZE, 3, Config.BOARD_WIDTH, Config.BOARD_HEIGHT), dtype=np.float32)
+        pi = np.zeros((Config.BATCH_SIZE, Config.BOARD_WIDTH * Config.BOARD_HEIGHT), dtype=np.float32)
         v = np.zeros((Config.BATCH_SIZE,), dtype=np.float32)
         loss = trainer.step(s, pi, v)
         log.info(f"Epoch {epoch}/{Config.TOTAL_EPOCHS} loss={loss:.4f}")
 
         if epoch % Config.EVAL_EVERY_EPOCHS == 0:
-            wr = evaluate(agent, Config.BOARD_SIZE, Config.GAMES_PER_EVAL)
+            wr = evaluate(agent, Config.BOARD_WIDTH, Config.GAMES_PER_EVAL)
             best_winrate = max(best_winrate, wr)
             elapsed_h = (time.time() - t_start) / 3600.0
             # минимальный набор метрик на данном этапе
