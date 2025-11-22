@@ -1,0 +1,112 @@
+[
+  {
+    "param_name": "mcts_simulations_per_move",
+    "param_value": 32,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 32,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 117.30499400000554,
+    "winrate_vs_random": 0.87,
+    "winrate_vs_mcts": 0.48,
+    "tournament_time_vs_random": 170.32706020004116,
+    "tournament_time_vs_mcts": 186.97357510006987,
+    "random_divergence_winrate": 0.015000000000000013,
+    "mcts_divergence_winrate": -0.05833333333333346
+  },
+  {
+    "param_name": "mcts_simulations_per_move",
+    "param_value": 64,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 64,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 131.02195479988586,
+    "winrate_vs_random": 0.82,
+    "winrate_vs_mcts": 0.37,
+    "tournament_time_vs_random": 175.27914979995694,
+    "tournament_time_vs_mcts": 190.54929259989876,
+    "random_divergence_winrate": 0.03499999999999992,
+    "mcts_divergence_winrate": -0.05166666666666664
+  },
+  {
+    "param_name": "mcts_simulations_per_move",
+    "param_value": 128,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 128,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 184.49563260003924,
+    "winrate_vs_random": 0.78,
+    "winrate_vs_mcts": 0.29,
+    "tournament_time_vs_random": 255.12237839994486,
+    "tournament_time_vs_mcts": 265.2151423000032,
+    "random_divergence_winrate": 0.026666666666666616,
+    "mcts_divergence_winrate": -0.021666666666666723
+  },
+  {
+    "param_name": "mcts_simulations_per_move",
+    "param_value": 256,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 256,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 289.1193796999287,
+    "winrate_vs_random": 0.84,
+    "winrate_vs_mcts": 0.57,
+    "tournament_time_vs_random": 168.7191626999993,
+    "tournament_time_vs_mcts": 192.02511009993032,
+    "random_divergence_winrate": -0.00666666666666671,
+    "mcts_divergence_winrate": -0.0050000000000000044
+  },
+  {
+    "param_name": "mcts_simulations_per_move",
+    "param_value": 512,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 512,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 498.9730156000005,
+    "winrate_vs_random": 0.59,
+    "winrate_vs_mcts": 0.23,
+    "tournament_time_vs_random": 250.82718320004642,
+    "tournament_time_vs_mcts": 263.7894243999617,
+    "random_divergence_winrate": 0.046666666666666634,
+    "mcts_divergence_winrate": -0.08166666666666669
+  }
+]

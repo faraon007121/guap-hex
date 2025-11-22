@@ -77,7 +77,7 @@ class MCTSNode:
 
 @dataclass
 class MCTSAgent:
-    simulations_per_move: int = 1000
+    simulations_per_move: int = 32
     exploration_constant: float = math.sqrt(2.0)
     rollout_random_seed: Optional[int] = None
 

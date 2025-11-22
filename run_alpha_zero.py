@@ -7,7 +7,7 @@ from ai.alphazero.network import PolicyValueNet
 from ai.alphazero.train import AlphaZeroTrainer
 from config import Config
 from gtp.mohex import MoHexEngine, gtp_to_rc, rc_to_gtp
-from hex.hex_board import HexBoard
+from hex.hex_board import OffsetHexBoard
 from utils import docker
 from utils.logging import get_logger
 from utils.metrics import MetricsLogger
@@ -30,13 +30,13 @@ def evaluate(agent, size: int, games: int):
         me.execute_command(cmd)
     try:
         for g in range(games):
-            env = HexBoard(size)
+            env = OffsetHexBoard(size, size)
             me.set_board_size(size)
             agent_black = (g % 2 == 0)
-            while not env.is_terminal():
+            while not env.is_game_over:
                 me.showboard()
-                if env.current_player() == (0 if agent_black else 1):
-                    legal = env.legal_actions()
+                if env.current_player == (0 if agent_black else 1):
+                    legal = env.legal_moves()
                     a = agent.select_action(env, legal)
                     r, c = env.action_to_rc(a)
                     env.apply_action(a)

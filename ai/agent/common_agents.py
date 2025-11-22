@@ -150,8 +150,8 @@ def evaluate_agents(
     print(f"Games: {games}")
     print(f"Board size: {board_size[0]}x{board_size[1]}")
     print(f"Swap colors: {swap_colors}")
-    print(f"Black agent: {type(black_agent).__name__}")
     print(f"White agent: {type(white_agent).__name__}")
+    print(f"Black agent: {type(black_agent).__name__}")
     print("=====================================\n")
 
     start_total = time.time()
@@ -207,8 +207,8 @@ def evaluate_agents(
     print("=== EVALUATION FINISHED ===")
     print(f"Total time: {total_time:.2f} sec")
     print(f"Final win-rates:")
-    print(f"  BLACK: {wr_black:.3f}")
     print(f"  WHITE: {wr_white:.3f}")
+    print(f"  BLACK: {wr_black:.3f}")
     print("=====================================\n")
 
     return wr_white, wr_black

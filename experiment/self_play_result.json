@@ -1,0 +1,90 @@
+[
+  {
+    "param_name": "self_play_games",
+    "param_value": 100,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 100,
+      "mcts_simulations_per_move": 32,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 115.27522159996442,
+    "winrate_vs_random": 0.77,
+    "winrate_vs_mcts": 0.22,
+    "tournament_time_vs_random": 216.0666316000279,
+    "tournament_time_vs_mcts": 228.05999849992804,
+    "random_divergence_winrate": 0.015000000000000124,
+    "mcts_divergence_winrate": -0.03
+  },
+  {
+    "param_name": "self_play_games",
+    "param_value": 500,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 500,
+      "mcts_simulations_per_move": 32,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 549.9737328999909,
+    "winrate_vs_random": 0.83,
+    "winrate_vs_mcts": 0.45,
+    "tournament_time_vs_random": 206.4544475999428,
+    "tournament_time_vs_mcts": 231.67455820005853,
+    "random_divergence_winrate": 0.06666666666666665,
+    "mcts_divergence_winrate": 0.030000000000000027
+  },
+  {
+    "param_name": "self_play_games",
+    "param_value": 1000,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 1000,
+      "mcts_simulations_per_move": 32,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 1131.1878633000888,
+    "winrate_vs_random": 0.86,
+    "winrate_vs_mcts": 0.4,
+    "tournament_time_vs_random": 297.7465800999198,
+    "tournament_time_vs_mcts": 302.99547600001097,
+    "random_divergence_winrate": 0.04500000000000004,
+    "mcts_divergence_winrate": -0.038333333333333275
+  },
+  {
+    "param_name": "self_play_games",
+    "param_value": 5000,
+    "config": {
+      "board_height": 7,
+      "board_width": 7,
+      "self_play_games": 5000,
+      "mcts_simulations_per_move": 32,
+      "num_epochs": 20,
+      "batch_size": 32,
+      "hidden_dim": 32,
+      "num_layers": 3
+    },
+    "eval_games": 100,
+    "train_time_sec": 5427.996755499975,
+    "winrate_vs_random": 0.9,
+    "winrate_vs_mcts": 0.45,
+    "tournament_time_vs_random": 251.2463778000092,
+    "tournament_time_vs_mcts": 271.04664850002155,
+    "random_divergence_winrate": 0.056666666666666754,
+    "mcts_divergence_winrate": 0.05499999999999999
+  }
+]
